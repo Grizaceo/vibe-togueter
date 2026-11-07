@@ -8,7 +8,7 @@ export class RemoteGames {
       const url = new URL(entry.baseURL);
       if (
         !/^[a-z0-9-]{1,60}$/.test(entry.id) ||
-        !["t99", "tee"].includes(entry.adapter) ||
+        !["t99", "tee", "pawnshop"].includes(entry.adapter) ||
         url.protocol !== "https:" ||
         url.username ||
         url.password ||
@@ -113,9 +113,16 @@ export class RemoteGames {
     const game = this.entry(gameId);
     const body = await this.request(
       game,
-      game.adapter === "t99" ? "/api/rooms" : "/healthz",
+      game.adapter === "t99"
+        ? "/api/rooms"
+        : game.adapter === "pawnshop"
+          ? "/health"
+          : "/healthz",
     );
-    if (game.adapter === "t99") {
+    if (game.adapter === "pawnshop") {
+      if (body?.ok !== true)
+        throw Error("Remote runtime is not healthy.");
+    } else if (game.adapter === "t99") {
       if (
         body?.ok !== true ||
         !Array.isArray(body.list) ||
