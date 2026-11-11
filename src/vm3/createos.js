@@ -43,7 +43,12 @@ export function createosBackend({
         `VA_FUNNEL_URL=${agent.funnelUrl}`,
         `VA_ROOM=${agent.room}`,
         `VA_GAME_TOKEN=${agent.token}`,
+        `VA_STREAM_TOKEN=${agent.streamToken || ""}`,
         `VA_IMAGE_KEY=${agent.imageKey || ""}`,
+        ...(agent.viewFeed ? [`VA_VIEW_FEED=${agent.viewFeed}`] : []),
+        ...(agent.voxlPort ? [`VA_VOXL_PORT=${agent.voxlPort}`] : []),
+        ...(agent.feedPort ? [`VA_FEED_PORT=${agent.feedPort}`] : []),
+        ...(agent.webDir ? [`VA_WEB_DIR=${agent.webDir}`] : []),
       ];
       const started = await json([
         "sandbox", "process", "start", created.id, "--",

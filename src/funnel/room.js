@@ -6,25 +6,34 @@
 import { FrameStream } from "../server/frame-stream.js";
 import { compactState } from "../traffic.js";
 import { verifySeatToken } from "../seats.js";
+import { VoxlEdge } from "./voxl.js";
 
 const MAX_PENDING_TO_GAME = 64;
 const LIVENESS_MS = 500;
+const STALL_MS = 3000;
 
 export class FunnelRoom {
-  constructor({ id, now = Date.now, log = () => {} }) {
-    Object.assign(this, { id, now, log });
+  constructor({ id, now = Date.now, log = () => {}, voxlSecret = null, stallMs = STALL_MS }) {
+    Object.assign(this, { id, now, log, stallMs });
     this.vaults = new Set();       // vault channel sockets (control plane)
     this.viewers = new Map();      // vid -> client
     this.nextVid = 1;
     this.game = null;              // {ws, incarnation}
     this.pendingToGame = [];
     this.gameTokens = new Map();   // token -> exp (per-incarnation agent creds)
+    this.streamTokens = new Map(); // token -> exp (mode-C bridge creds)
     this.seatKey = null;           // spki KeyObject from vault hello
     this.waiting = null;           // {phase, reason?} shown in lobby
     this.gameInfo = null;          // {name, desc, world} for welcome + frames
     this.fallback = null;
+    this.delivery = "a";           // "a" display lists | "c" voxl pixel stream
     this.stream = new FrameStream();
     this.lastLiveness = 0;
+    // Mode-A liveness vs frame delivery: health lines keep flowing while
+    // frames stall means the display path broke — the vault may switch C.
+    this._lastFrameAt = 0;
+    this._stallSent = false;
+    this.voxl = voxlSecret ? new VoxlEdge({ room: this, secret: voxlSecret, now, log }) : null;
   }
 
   sendVault(obj) {
@@ -60,7 +69,7 @@ export class FunnelRoom {
     for (const c of this.viewers.values())
       if (c.kind === "player" || c.kind === "spectator")
         players.push({ id: c.vid, name: c.name || "viewer", kind: c.kind });
-    const env = { players };
+    const env = { players, delivery: this.delivery };
     if (this.gameInfo) env.game = this.gameInfo;
     if (this.waiting) env.waiting = this.waiting;
     if (this.fallback) env.fallback = this.fallback;
@@ -72,6 +81,8 @@ export class FunnelRoom {
     const previous = this.game;
     this.game = { ws, incarnation };
     this.stream = new FrameStream(); // seq restarts per incarnation
+    this._lastFrameAt = 0;
+    this._stallSent = false;
     if (previous && previous.ws !== ws && previous.ws.readyState === 1)
       previous.ws.close(4000, "replaced");
     for (const line of this.pendingToGame.splice(0)) ws.send(line);
@@ -95,16 +106,33 @@ export class FunnelRoom {
     } catch {
       return;
     }
-    if (msg?.t === "frame" && msg.view && typeof msg.view === "object") {
+    const now = this.now();
+    const isView =
+      (msg?.t === "frame" || msg?.t === "ready") && msg.view && typeof msg.view === "object";
+    if (isView) {
+      this._lastFrameAt = now;
+      this._stallSent = false;
+    }
+    if (msg?.t === "frame" && isView) {
       this.fanoutFrame(msg.view);
-      const now = this.now();
       if (now - this.lastLiveness >= LIVENESS_MS) {
         this.lastLiveness = now;
         this.sendVault({ t: "game-liveness", room: this.id });
       }
-    } else if (msg?.t === "ready" && msg.view && typeof msg.view === "object") {
+    } else if (msg?.t === "ready" && isView) {
       // First paint for viewers while the first tick frame is on its way.
       this.fanoutFrame(msg.view);
+    }
+    // Frames stopped while the game link still speaks: the display path is
+    // broken even though the session looks alive. Report once per episode.
+    if (
+      this._lastFrameAt &&
+      !this._stallSent &&
+      now - this._lastFrameAt > this.stallMs &&
+      this.delivery === "a"
+    ) {
+      this._stallSent = true;
+      this.sendVault({ t: "delivery-stall", room: this.id, mode: this.delivery });
     }
   }
   fanoutFrame(view) {
@@ -143,6 +171,7 @@ export class FunnelRoom {
       room: this.id,
       seat: "pending",
       frames: client.frames,
+      delivery: this.delivery,
       waiting: this.waiting,
       game: this.gameInfo,
       fallback: this.fallback,
@@ -210,6 +239,7 @@ export class FunnelRoom {
       case "guest":
       case "unseat":
       case "claim-streamer":
+      case "stream-request":
         this.forwardViewer(client, msg);
         return true;
       case "input":
@@ -263,6 +293,12 @@ export class FunnelRoom {
       case "feed":
         this.broadcast({ t: "feed", ...msg });
         break;
+      case "delivery":
+        // Vault-authoritative display mode. Viewers switch canvas <-> voxl
+        // leg on this message; mode A stays the default.
+        this.delivery = msg.mode === "c" ? "c" : "a";
+        this.broadcast({ t: "delivery", mode: this.delivery });
+        break;
       case "state": // vault-driven full state (rare; e.g. cooldown screens)
         this.broadcast(msg);
         break;
@@ -274,8 +310,10 @@ export class FunnelRoom {
   revokeSeat(sub) {
     for (const client of this.viewers.values())
       if (client.identity?.id === sub) client.ws.close(4001, "seat revoked");
+    this.voxl?.revokeSub(sub);
   }
   close() {
+    this.voxl?.close();
     for (const client of this.viewers.values()) client.ws.close(1001, "room closed");
     this.viewers.clear();
     if (this.game?.ws.readyState === 1) this.game.ws.close(1001, "room closed");

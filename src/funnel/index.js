@@ -23,6 +23,13 @@ const send = (ws, obj) => {
 };
 const hmac = (secret, room) =>
   crypto.createHmac("sha256", secret).update("vault|" + room).digest("base64url");
+const safeDecode = (text) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+};
 
 export function createFunnel({
   vaultSecret,
@@ -30,6 +37,7 @@ export function createFunnel({
   broadcasterUserId = 0,
   now = Date.now,
   log = () => {},
+  stallMs = 3000,
 } = {}) {
   if (typeof vaultSecret !== "string" || vaultSecret.length < 16)
     throw Error("funnel requires a vaultSecret (>=16 chars)");
@@ -39,7 +47,7 @@ export function createFunnel({
   function room(id) {
     let r = rooms.get(id);
     if (!r) {
-      r = new FunnelRoom({ id, now, log });
+      r = new FunnelRoom({ id, now, log, voxlSecret: vaultSecret, stallMs });
       rooms.set(id, r);
     }
     return r;
@@ -115,6 +123,20 @@ export function createFunnel({
       case "game-token-revoke":
         if (typeof msg.token === "string") r.gameTokens.delete(msg.token);
         break;
+      case "stream-token":
+        // Per-incarnation credential for the in-VM mode-C bridge. Reusable
+        // until expiry so the bridge can re-dial after a network blip.
+        if (typeof msg.token === "string" && msg.token.length < 200 && Number(msg.exp) > now())
+          r.streamTokens.set(msg.token, Number(msg.exp));
+        break;
+      case "stream-token-revoke":
+        if (typeof msg.token === "string") r.streamTokens.delete(msg.token);
+        break;
+      case "stream-cmd":
+        // Vault -> guest bridge commands (start/stop renderer+voxl).
+        if (msg.cmd && typeof msg.cmd === "object")
+          r.voxl?.sendToGuest({ t: "stream", ...msg.cmd });
+        break;
       case "ping":
         // Vault keepalive; viewers get their own pong locally.
         for (const ws of r.vaults) send(ws, { t: "pong" });
@@ -144,6 +166,51 @@ export function createFunnel({
       r.gameLine(data.toString());
     });
     ws.on("close", () => r.detachGame(ws));
+  });
+
+  // ---- mode-C channels -------------------------------------------------------
+  // ctl: the in-VM bridge's control + http conduit socket.
+  const voxlCtlWss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+  voxlCtlWss.on("connection", (ws, req) => {
+    const url = new URL(req.url, "http://funnel");
+    const r = rooms.get(url.searchParams.get("room"));
+    const token = url.searchParams.get("token");
+    const exp = r?.streamTokens.get(token);
+    if (!r || exp === undefined) return ws.close(4003, "bad stream token");
+    if (exp <= now()) {
+      r.streamTokens.delete(token);
+      return ws.close(4003, "expired stream token");
+    }
+    if (!r.voxl) return ws.close(4503, "mode C unavailable");
+    r.voxl.attachCtl(ws);
+    ws.on("message", (data) => r.voxl.ctlMessage(ws, data));
+    ws.on("close", () => r.voxl.detachCtl(ws));
+  });
+
+  // leg (guest side): the bridge dials one socket per viewer leg after the
+  // funnel sends leg-attach. Token is an HMAC minted by the edge itself.
+  const voxlLegWss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+  voxlLegWss.on("connection", (ws, req) => {
+    const url = new URL(req.url, "http://funnel");
+    const r = rooms.get(url.searchParams.get("room"));
+    if (!r?.voxl) return ws.close(4004, "unknown room");
+    r.voxl.acceptGuest(ws, {
+      leg: url.searchParams.get("leg"),
+      token: url.searchParams.get("token"),
+    });
+  });
+
+  // leg (viewer side): the voxl web client inside /voxl/<roomKey>/ws.
+  const voxlViewerWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  voxlViewerWss.on("connection", (ws, req) => {
+    const url = new URL(req.url, "http://funnel");
+    const segments = url.pathname.split("/");
+    // /voxl/<roomKey>/ws -> segments["","voxl","<roomKey>","ws"]
+    const roomKey = segments[2];
+    const roomId = roomKey ? safeDecode(roomKey) : null;
+    const r = roomId ? rooms.get(roomId) : null;
+    if (!r?.voxl) return ws.close(4004, "unknown room");
+    r.voxl.acceptViewer(ws, { token: url.searchParams.get("token") });
   });
 
   // ---- viewer channel --------------------------------------------------------
@@ -264,6 +331,16 @@ export function createFunnel({
         res.writeHead(200);
         return res.end("ok");
       }
+      if (req.method === "GET" && url.pathname.startsWith("/voxl/")) {
+        const roomKey = url.pathname.slice("/voxl/".length).split("/")[0];
+        const roomId = roomKey ? safeDecode(roomKey) : null;
+        const r = roomId ? rooms.get(roomId) : null;
+        if (!r?.voxl) {
+          res.writeHead(404);
+          return res.end("not found");
+        }
+        return r.voxl.proxyHttp(req, res, url, roomKey);
+      }
       if (req.method === "GET") return serveStatic(req, res);
       res.writeHead(405);
       res.end();
@@ -280,6 +357,10 @@ export function createFunnel({
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
     if (pathName === "/ws/platform") return done(vaultWss);
     if (pathName === "/ws/game") return done(gameWss);
+    if (pathName === "/ws/voxl-ctl") return done(voxlCtlWss);
+    if (pathName === "/ws/voxl-leg") return done(voxlLegWss);
+    if (pathName.startsWith("/voxl/") && pathName.endsWith("/ws"))
+      return done(voxlViewerWss);
     if (pathName === "/ws") return done(viewerWss);
     socket.destroy();
   });

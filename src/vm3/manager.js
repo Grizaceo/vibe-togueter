@@ -119,16 +119,25 @@ export class GameVmManager {
       await this._destroyCurrent("reset");
     }
     // Fresh per-incarnation credentials: a game token is minted for this VM
-    // only, registered at the funnel before the VM can dial out.
+    // only, registered at the funnel before the VM can dial out. The stream
+    // token authorizes the mode-C bridge's control socket the same way.
     const token = crypto.randomBytes(24).toString("base64url");
+    const streamToken = crypto.randomBytes(24).toString("base64url");
     const agent = {
       ...spec.agent,
       room: this.room,
       token,
+      streamToken,
       imageKey,
     };
     if (typeof this.hooks.registerGameToken === "function")
       await this.hooks.registerGameToken({ room: this.room, token, ttlMs: this.attachTimeoutMs + 60000 });
+    if (typeof this.hooks.registerStreamToken === "function")
+      await this.hooks.registerStreamToken({
+        room: this.room,
+        token: streamToken,
+        ttlMs: this.attachTimeoutMs + 60000,
+      });
     let vm;
     try {
       vm = await this.backend.create({
@@ -139,6 +148,8 @@ export class GameVmManager {
     } catch (error) {
       if (typeof this.hooks.revokeGameToken === "function")
         await this.hooks.revokeGameToken({ room: this.room, token }).catch(() => {});
+      if (typeof this.hooks.revokeStreamToken === "function")
+        await this.hooks.revokeStreamToken({ room: this.room, token: streamToken }).catch(() => {});
       this.phase = "cleanup-required";
       this.error = "provision failed";
       this._save();

@@ -16,11 +16,13 @@ export class FunnelViewers {
     handleChat = () => {},
     requireBoundKey = false,
     streamerKey = () => process.env.VA_STREAMER_KEY,
+    streamAccess = null,  // (rec) => "input"|"watch" — vault-side driver policy
+    streamGrant = null,   // ({sub,name,access}) => {url,access,exp} — mode C
     now = Date.now,
   }) {
     Object.assign(this, {
       channel, seats, pairings, host, feed, handleChat,
-      requireBoundKey, streamerKey, now,
+      requireBoundKey, streamerKey, streamAccess, streamGrant, now,
     });
     this.viewers = new Map(); // vid -> record
     this._off = [];
@@ -171,6 +173,34 @@ export class FunnelViewers {
         }
         rec.role = "streamer";
         this._toViewer(vid, { t: "role", ok: true });
+        return;
+      }
+      case "stream-request": {
+        // Mode C: a seated viewer asks for a voxl leg. The vault decides the
+        // access class (watch for spectators, input only for the elected
+        // driver seat) and mints a short-lived signed grant; the funnel
+        // verifies it statelessly at the leg edge.
+        if (rec.kind !== "player" && rec.kind !== "spectator") return;
+        if (!this.streamGrant) return;
+        const access = this.streamAccess?.(rec) === "input" ? "input" : "watch";
+        let grant;
+        try {
+          grant = this.streamGrant({
+            sub: rec.identity?.id,
+            name: rec.name,
+            access,
+          });
+        } catch {
+          this._toViewer(vid, { t: "stream-grant", ok: false, reason: "unavailable" });
+          return;
+        }
+        this._toViewer(vid, {
+          t: "stream-grant",
+          ok: true,
+          url: grant.url,
+          access: grant.access ?? access,
+          exp: grant.exp,
+        });
         return;
       }
       case "input":

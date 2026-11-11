@@ -4,22 +4,57 @@
 // them to the game worker's JSON-lines stdio. No game code runs on the
 // controller host; this file ships inside the VM image.
 // Env: VA_FUNNEL_URL (ws(s)://host), VA_ROOM, VA_GAME_TOKEN,
+//      VA_STREAM_TOKEN (optional: enables the mode-C voxl bridge),
 //      VA_GAME_FILE (optional path to a baked game source),
-//      VA_WORKER (default /app/game-worker.js).
+//      VA_WORKER (default /app/game-worker.js),
+//      VA_BRIDGE (default /app/voxl-bridge.js),
+//      VA_VIEW_FEED (optional: renderer feed URL for mode C).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 
 const FUNNEL = process.env.VA_FUNNEL_URL;
 const ROOM = process.env.VA_ROOM;
 const TOKEN = process.env.VA_GAME_TOKEN;
+const STREAM_TOKEN = process.env.VA_STREAM_TOKEN || "";
 const WORKER = process.env.VA_WORKER || "/app/game-worker.js";
+const BRIDGE = process.env.VA_BRIDGE || "/app/voxl-bridge.js";
 const GAME_FILE = process.env.VA_GAME_FILE || "";
+const VIEW_FEED = process.env.VA_VIEW_FEED || "";
 const RETRY_MS = 1000;
 const MAX_BUFFER = 4 * 1024 * 1024;
+
+// Mode-C renderer feed: latest display list, throttled to ~30/s. Fire and
+// forget — a missed post just means one stale frame in the pixel stream.
+let lastFeed = 0;
+function postView(view) {
+  const t = Date.now();
+  if (t - lastFeed < 33) return;
+  lastFeed = t;
+  fetch(`${VIEW_FEED.replace(/\/+$/, "")}/view`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ view }),
+  }).catch(() => {});
+}
 
 if (!FUNNEL || !ROOM || !TOKEN) {
   console.error("guest-agent: VA_FUNNEL_URL, VA_ROOM and VA_GAME_TOKEN are required");
   process.exit(2);
+}
+
+// Mode-C bridge: independent of the game worker so the pixel stream keeps
+// running through va-game/1 resets and native (adapter-less) games. It
+// dials out to the funnel ctl endpoint with the per-incarnation stream
+// token; viewers only ever reach it through the funnel's leg relay.
+let bridge = null;
+if (STREAM_TOKEN) {
+  bridge = spawn(process.execPath, ["--experimental-vm-modules", BRIDGE], {
+    stdio: ["ignore", "inherit", "inherit"],
+    env: process.env,
+  });
+  bridge.on("exit", () => {
+    bridge = null;
+  });
 }
 
 let child = null;
@@ -42,7 +77,16 @@ function startWorker() {
     while ((end = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, end);
       buffer = buffer.slice(end + 1);
-      if (line && ws.readyState === 1) ws.send(line);
+      if (!line) continue;
+      // Mode-C feed: display lists flow worker -> funnel on this path, so
+      // the renderer feed taps outbound frame/ready lines only.
+      if (VIEW_FEED && (line.startsWith('{"t":"frame"') || line.startsWith('{"t":"ready"'))) {
+        try {
+          const m = JSON.parse(line);
+          if (m?.view && typeof m.view === "object") postView(m.view);
+        } catch {}
+      }
+      if (ws.readyState === 1) ws.send(line);
     }
   });
   child.on("exit", () => {
@@ -85,6 +129,7 @@ function connect() {
     if (msg?.t === "stop") {
       closed = true;
       child?.kill("SIGKILL");
+      bridge?.kill("SIGTERM");
       ws.close();
       return;
     }
