@@ -109,15 +109,16 @@ The order follows dependencies:
 - **Spec:** [VM3_RUNTIME](platform/VM3_RUNTIME.md) — topology, runtime interface, lifecycle and open questions.
 - **Done when:** Grove runs in VM3, both local and cloud, with no game code on the host. Real provider runs stay gated on owner-approved sessions; tests use injected fakes.
 
-### 5. Mode C and a live view of Codex
+### 5. Mode C and a live view of Codex — spec written 2026-11-10, implementation in progress
 
 - Fallback from A to C inside VM3: a headless browser on Xvfb draws the same display list and voxl streams it. This also covers native games that have no mode-A adapter.
 - A read-only voxl view of VM1 in Studio and in the overlay, so viewers can watch Codex build.
-- **Checks:**
-  - the GPL obligations that come with x264;
-  - CPU per stream (the voxl README reports 1.3–1.7 cores at 2560×1600 without a GPU);
-  - multi-viewer behaviour, which is undocumented.
-- **Controls:** `--read-only` for spectators, input only from the active seat, signed short-lived room tokens (not the default password), clipboard off, `--allowed-origins` to the funnel domain, voxl reachable only from the funnel.
+- **Checks (verified against tembo/voxl, see the spec):**
+  - x264 is GPL-2.0, so a distributed voxl binary or VM image falls under the GPL — owner decision pending;
+  - CPU per stream: ~1.3–1.7 cores at 2560×1600 without a GPU (our world is 1280×720);
+  - multi-viewer is native in voxl's hub (one encoder, per-client flow control); the funnel still caps legs per room/sub.
+- **Controls:** per-viewer read-only enforced at the funnel (voxl's `--read-only` is server-wide), input legs only for the active seat, signed short-lived stream grants (never voxl's default password), clipboard off, `--allowed-origins` to the funnel domain, voxl reachable only from the funnel.
+- **Spec:** [MODE_C_VOXL](platform/MODE_C_VOXL.md) — guest bridge, funnel leg relay, grants, the A→C trigger and open questions.
 - **Done when:** a forced A failure switches the room to C without dropping players.
 
 ### 6. Full VM1 → VM2 → VM3 pipeline
