@@ -109,7 +109,7 @@ The order follows dependencies:
 - **Spec:** [VM3_RUNTIME](platform/VM3_RUNTIME.md) — topology, runtime interface, lifecycle and open questions.
 - **Done when:** Grove runs in VM3, both local and cloud, with no game code on the host. Real provider runs stay gated on owner-approved sessions; tests use injected fakes.
 
-### 5. Mode C and a live view of Codex — spec written 2026-11-10, implementation in progress
+### 5. Mode C and a live view of Codex — implemented 2026-11-10 on `agent/devin/mode-c-voxl`; owner decisions pending
 
 - Fallback from A to C inside VM3: a headless browser on Xvfb draws the same display list and voxl streams it. This also covers native games that have no mode-A adapter.
 - A read-only voxl view of VM1 in Studio and in the overlay, so viewers can watch Codex build.
