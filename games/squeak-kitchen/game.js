@@ -25,6 +25,9 @@ export const manifest = {
   input: {
     keys: ['up', 'down', 'left', 'right', 'w', 'a', 's', 'd', 'space'],
     pointer: true,
+    actions: [
+      { name: 'look', fields: { yaw: [-3.1416, 3.1416], pitch: [-1.4, 0.6] } },
+    ],
   },
   chat: {
     commands: [
@@ -85,6 +88,12 @@ const TICKET_EVERY = 35, FIRST_TICKET = 3, TICKET_TTL = 90, TICKET_MAX = 3;
 const AFK_TIME = 45, ALARM_COOLDOWN = 60;
 const PROMOTE_ZONE = { x: 16, y: 16, w: 150, h: 44 };
 const TICKET_ZONE = { x: 8, y: 62, w: 292, h: 195 };
+// First-person look: yaw/pitch bounds mirror manifest.input.actions.look.
+// A look stays fresh for LOOK_TTL seconds; the client re-sends it on mouse
+// move plus a heartbeat, so a dead FP client falls back to absolute 2D
+// movement instead of sticking on a stale camera.
+const LOOK_YAW_MAX = 3.1416, LOOK_PITCH_MIN = -1.4, LOOK_PITCH_MAX = 0.6;
+const LOOK_TTL = 0.8;
 
 // ---------- menu data (design doc §8) ----------
 const INGREDIENTS = {
@@ -182,6 +191,7 @@ function newPlayer(id, name, seat) {
     id, name, seat,
     status: 'queued', x: 0, y: 0, r: RAT_R, placed: false,
     keys: {}, ptrDown: false,
+    yaw: 0, pitch: 0, lookUntil: -1,
     hands: [], work: false, moved: false, pushing: false,
     spawnT: 0, lastInput: -1e9, lastChop: -1e9,
     squeakAt: -1e9, squeakUntil: -1e9,
@@ -444,6 +454,13 @@ export function onInput(state, playerId, input) {
   } else if (input.kind === 'pointer') {
     if (input.down && !p.ptrDown) pointerClick(state, p, input.x, input.y);
     p.ptrDown = !!input.down;
+  } else if (input.kind === 'action' && input.name === 'look' && input.fields) {
+    const yaw = input.fields.yaw, pitch = input.fields.pitch;
+    if (Number.isFinite(yaw) && Number.isFinite(pitch)) {
+      p.yaw = clamp(yaw, -LOOK_YAW_MAX, LOOK_YAW_MAX);
+      p.pitch = clamp(pitch, LOOK_PITCH_MIN, LOOK_PITCH_MAX);
+      p.lookUntil = state.clock + LOOK_TTL;
+    }
   }
 }
 
@@ -660,7 +677,7 @@ function inspectorWarnTick(state, dt) {
 function spawnInspector(state) {
   state.inspector = {
     x: INSP_PATH[0].x, y: INSP_PATH[0].y, wp: 1, t: INSP_TIME,
-    seen: new Set(),
+    yaw: 0, seen: new Set(),
   };
 }
 
@@ -675,6 +692,7 @@ function inspectorTick(state, dt) {
   else {
     insp.x = clamp(insp.x + (dx / d) * INSP_SPEED * dt, FLOOR.x0, FLOOR.x1);
     insp.y = clamp(insp.y + (dy / d) * INSP_SPEED * dt, FLOOR.y0, FLOOR.y1);
+    insp.yaw = Math.atan2(dx, -dy);
   }
   for (const p of state.__players.values()) {
     if (p.status !== 'rat' || insp.seen.has(p.id) || !p.placed) continue;
@@ -766,19 +784,39 @@ function actorTick(state, p, dt) {
   for (const k in p.keys) if (p.keys[k]) { anyKey = true; break; }
   if (anyKey) p.lastInput = state.clock;
   const sp = p.status === 'rat' ? RAT_SPEED : CHEF_SPEED;
-  let dx = 0, dy = 0;
+  // Input space: fx = forward (up/w), sx = right (right/d). With a fresh
+  // look the vector is rotated by the camera yaw (yaw=0 faces world -y,
+  // the same direction the 2D "up" key moves); without look it stays
+  // absolute so Mode A players are unaffected.
+  let fx = 0, sx = 0;
   const k = p.keys;
-  if (k.left || k.a) dx--;
-  if (k.right || k.d) dx++;
-  if (k.up || k.w) dy--;
-  if (k.down || k.s) dy++;
+  if (k.up || k.w) fx++;
+  if (k.down || k.s) fx--;
+  if (k.right || k.d) sx++;
+  if (k.left || k.a) sx--;
+  const lookFresh = state.clock < p.lookUntil;
+  let dx = 0, dy = 0;
+  if (fx || sx) {
+    if (lookFresh) {
+      const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
+      dx = sy * fx + cy * sx;
+      dy = -cy * fx + sy * sx;
+    } else {
+      dx = sx;
+      dy = -fx;
+    }
+    const l = hypot(dx, dy);
+    dx /= l; dy /= l;
+  }
   const ox = p.x, oy = p.y;
   p.moved = false;
   if (dx || dy) {
-    const l = hypot(dx, dy);
-    p.x = clamp(p.x + (dx / l) * sp * dt, FLOOR.x0 + p.r, FLOOR.x1 - p.r);
-    p.y = clamp(p.y + (dy / l) * sp * dt, FLOOR.y0 + p.r, FLOOR.y1 - p.r);
+    p.x = clamp(p.x + dx * sp * dt, FLOOR.x0 + p.r, FLOOR.x1 - p.r);
+    p.y = clamp(p.y + dy * sp * dt, FLOOR.y0 + p.r, FLOOR.y1 - p.r);
     p.moved = p.x !== ox || p.y !== oy;
+    // Facing: a fresh look already set yaw (you face where you look, even
+    // while strafing); otherwise face the direction of travel.
+    if (p.moved && !lookFresh) p.yaw = Math.atan2(dx, -dy);
   }
   p.work = p.status === 'rat' && !!k.space;
   if (p.spawnT > 0) p.spawnT = Math.max(0, p.spawnT - dt);
@@ -1080,4 +1118,72 @@ export function view(state) {
   }
   hud.push({ t: 'text', x: W - 16, y: H - 20, align: 'right', size: 11, color: '#8b7f6d', text: 'arrows/WASD move · SPACE work · click = squeak/ping' });
   return { bg: '#3b2f26', layers, hud };
+}
+
+// ---------- snapshot (shared world state for 3D clients) ----------
+// One compact, JSON-safe projection of the whole world, identical for every
+// seat: world actors with id/role/x/y/yaw/pitch, the cart, burners, chop
+// queue, tickets, inspector, pings, marks and the player roster (so each
+// client can find its own seat id and status). Each 3D client derives its
+// own camera; no per-seat frames are needed. Mode A keeps using view().
+export function snapshot(state) {
+  const clock = state.clock || 0;
+  const players = [];
+  const actors = [];
+  let splatTotal = 0;
+  for (const p of state.__players.values()) {
+    players.push({ id: p.id, name: p.name, seat: p.seat, s: p.status, stomps: p.stomps || 0 });
+    splatTotal += p.stomps || 0;
+    if ((p.status !== 'chef' && p.status !== 'sous' && p.status !== 'rat') || !p.placed) continue;
+    const a = {
+      id: p.id, role: p.status,
+      x: p.x, y: p.y, yaw: p.yaw, pitch: p.pitch,
+      work: !!p.work, pushing: !!p.pushing,
+      spawn: Math.max(0, p.spawnT), squeak: clock < p.squeakUntil,
+      hide: p.status === 'rat' && inHideOrBurrow(p),
+    };
+    if ((p.status === 'chef' || p.status === 'sous') && p.hands.length) {
+      a.hands = p.hands.slice(0, HANDS_MAX).map((h) => ({ ing: h.ing, state: h.state }));
+    }
+    actors.push(a);
+  }
+  const cart = state.cart;
+  const insp = state.inspector;
+  const warn = state.inspWarn;
+  return {
+    v: 1, w: W, h: H, clock,
+    phase: state.phase,
+    serviceT: state.serviceT, serviceLen: state.serviceLen, interT: state.interT,
+    menu: state.menu, score: state.score, reputation: state.reputation,
+    splat: splatTotal,
+    promoteMode: !!state.promoteMode, fireT: state.fireT,
+    players, queue: [...state.queue],
+    actors,
+    cart: {
+      x: cart.x, y: cart.y, w: cart.w, h: cart.h, a: cart.angle || 0,
+      cargo: cart.cargo.slice(0, CART_CAP).map((c) => ({ ing: c.ing })),
+      dest: cart.dest ? { x: cart.dest.x, y: cart.dest.y } : null,
+    },
+    burners: state.burners.map((b) => ({
+      item: b.item ? { ing: b.item.ing, phase: b.item.phase, t: b.item.t } : null,
+    })),
+    chop: {
+      front: state.chopQueue[0]
+        ? { ing: state.chopQueue[0].ing, units: state.chopQueue[0].units }
+        : null,
+      queue: state.chopQueue.length,
+      out: state.chopOutput.slice(0, CHOP_OUT_MAX).map((o) => ({ ing: o.ing })),
+    },
+    tickets: state.tickets.map((t) => ({
+      recipe: t.recipe, needs: { ...t.needs }, t: t.t, critic: !!t.critic,
+    })),
+    inspector: insp ? { x: insp.x, y: insp.y, yaw: insp.yaw || 0, t: insp.t } : null,
+    warn: warn ? { t: warn.t, real: !!warn.real } : null,
+    pings: state.pings
+      .filter((q) => q.until > clock)
+      .map((q) => ({ id: q.id, x: q.x, y: q.y, left: q.until - clock })),
+    marks: state.marks.map((m) => ({ kind: m.kind, x: m.x, y: m.y, t: m.t, txt: m.txt })),
+    last: state.lastResult,
+    votes: { ...state.menuVotes },
+  };
 }

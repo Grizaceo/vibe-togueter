@@ -488,6 +488,150 @@ test('soak: full service + intermission with scripted bots: no NaN, bounded, no 
   assert.ok(json.length < 512 * 1024, 'soak view stays small');
 });
 
+test('look action: camera-relative WASD while fresh, absolute after TTL, yaw/pitch stored', () => {
+  const s = game.createState();
+  join(s, 1, 'Boss', 'streamer');
+  const chef = P(s, 1);
+  chef.x = 500; chef.y = 360;
+  // baseline: no look -> 'w' moves up (absolute -y)
+  key(s, 1, 'w', true);
+  advance(s, 0.2);
+  key(s, 1, 'w', false);
+  assert.ok(chef.y < 360 && Math.abs(chef.x - 500) < 1, 'absolute up without look');
+  chef.x = 500; chef.y = 360;
+  // look yaw = pi/2 (facing +x/east): 'w' now moves east
+  game.onInput(s, 1, { kind: 'action', name: 'look', fields: { yaw: Math.PI / 2, pitch: -0.3 } });
+  assert.equal(chef.yaw, Math.PI / 2);
+  assert.equal(chef.pitch, -0.3);
+  assert.ok(chef.lookUntil > s.clock, 'look stays fresh');
+  key(s, 1, 'w', true);
+  advance(s, 0.2);
+  key(s, 1, 'w', false);
+  assert.ok(chef.x > 500 && Math.abs(chef.y - 360) < 1, 'camera-relative: w moves along look yaw');
+  // strafe: 'd' with yaw=pi/2 moves south (+y)
+  chef.x = 500; chef.y = 360;
+  game.onInput(s, 1, { kind: 'action', name: 'look', fields: { yaw: Math.PI / 2, pitch: 0 } });
+  key(s, 1, 'd', true);
+  advance(s, 0.2);
+  key(s, 1, 'd', false);
+  assert.ok(chef.y > 360 && Math.abs(chef.x - 500) < 1, 'camera-relative: d strafes right of yaw');
+  // yaw=0 look degenerates to the same absolute directions as 2D
+  chef.x = 500; chef.y = 360;
+  game.onInput(s, 1, { kind: 'action', name: 'look', fields: { yaw: 0, pitch: 0 } });
+  key(s, 1, 'w', true);
+  advance(s, 0.2);
+  key(s, 1, 'w', false);
+  assert.ok(chef.y < 360 && Math.abs(chef.x - 500) < 1, 'yaw=0 look == absolute up');
+  // after LOOK_TTL without a new look, movement reverts to absolute
+  chef.x = 500; chef.y = 360;
+  advance(s, 1.0); // > 0.8s TTL, no new look sent
+  key(s, 1, 'w', true);
+  advance(s, 0.2);
+  key(s, 1, 'w', false);
+  assert.ok(chef.y < 360 && Math.abs(chef.x - 500) < 1, 'expired look -> absolute movement again');
+});
+
+test('look: works for rats and sous-chefs, ignores malformed fields, yaw faces travel', () => {
+  const s = game.createState();
+  join(s, 1, 'Boss', 'streamer');
+  join(s, 2, 'R1');
+  const rat = P(s, 2);
+  rat.x = 500; rat.y = 360; rat.spawnT = 0;
+  // malformed look inputs are ignored
+  game.onInput(s, 2, { kind: 'action', name: 'look' });
+  game.onInput(s, 2, { kind: 'action', name: 'look', fields: { yaw: NaN, pitch: 0 } });
+  game.onInput(s, 2, { kind: 'action', name: 'look', fields: { yaw: 1 } });
+  assert.equal(rat.yaw, 0, 'bad look left yaw untouched');
+  assert.ok(rat.lookUntil < 0, 'bad look did not arm camera-relative');
+  // rat with look yaw=pi (facing south/+y): 'w' moves +y
+  game.onInput(s, 2, { kind: 'action', name: 'look', fields: { yaw: Math.PI, pitch: 0 } });
+  key(s, 2, 'w', true);
+  advance(s, 0.2);
+  key(s, 2, 'w', false);
+  assert.ok(rat.y > 360 && Math.abs(rat.x - 500) < 1, 'rat look-relative movement');
+  // without look, moving right sets facing yaw ~ pi/2
+  const s2 = game.createState();
+  join(s2, 1, 'Boss', 'streamer');
+  join(s2, 2, 'R1');
+  const r2 = P(s2, 2);
+  r2.x = 500; r2.y = 360; r2.spawnT = 0; r2.yaw = 0;
+  key(s2, 2, 'right', true);
+  advance(s2, 0.2);
+  key(s2, 2, 'right', false);
+  assert.ok(Math.abs(r2.yaw - Math.PI / 2) < 0.01, `moving east faces east (yaw=${r2.yaw.toFixed(3)})`);
+  // moving up faces north (yaw ~ 0)
+  r2.x = 500; r2.y = 360; r2.yaw = 1;
+  key(s2, 2, 'up', true);
+  advance(s2, 0.2);
+  key(s2, 2, 'up', false);
+  assert.ok(Math.abs(r2.yaw) < 0.01 || Math.abs(Math.abs(r2.yaw) - 2 * Math.PI) < 0.01, `moving north faces north (yaw=${r2.yaw.toFixed(3)})`);
+});
+
+test('manifest declares the look action with bounded fields', () => {
+  const a = game.manifest.input.actions.find((x) => x.name === 'look');
+  assert.ok(a, 'look action declared');
+  assert.deepEqual(a.fields.yaw, [-3.1416, 3.1416]);
+  assert.deepEqual(a.fields.pitch, [-1.4, 0.6]);
+});
+
+test('snapshot: shared JSON world state with actors, cart, stations, roster', () => {
+  const s = game.createState();
+  join(s, 1, 'Boss', 'streamer');
+  for (let i = 2; i <= 28; i++) join(s, i, 'V' + i); // 24 rats + 3 queued
+  s.nextTicketIn = 0.01;
+  advance(s, 1);
+  click(s, 1, 700, 300); // ping marker
+  const snap = game.snapshot(s);
+  const json = JSON.stringify(snap);
+  assert.ok(json.length < 256 * 1024, `snapshot is ${json.length} bytes`);
+  assert.equal(snap.v, 1);
+  assert.equal(snap.w, 1280);
+  assert.equal(snap.h, 720);
+  assert.ok(snap.clock > 0);
+  assert.equal(snap.phase, 'service');
+  // roster covers everyone; actors only placed world actors
+  assert.equal(snap.players.length, 28);
+  assert.equal(snap.queue.length, 3);
+  assert.equal(snap.actors.length, 25, 'chef + 24 rats, queued excluded');
+  const chef = snap.actors.find((a) => a.id === 1);
+  assert.ok(chef, 'chef actor present');
+  assert.equal(chef.role, 'chef');
+  for (const k of ['x', 'y', 'yaw', 'pitch', 'work', 'pushing', 'spawn', 'squeak', 'hide']) {
+    assert.ok(k in chef, `actor has ${k}`);
+  }
+  const rat = snap.actors.find((a) => a.role === 'rat');
+  assert.ok(rat && rat.id !== 1);
+  // stations
+  assert.ok(snap.cart && typeof snap.cart.x === 'number' && Array.isArray(snap.cart.cargo));
+  assert.equal(snap.burners.length, 2);
+  assert.ok(snap.chop && 'queue' in snap.chop && 'out' in snap.chop);
+  assert.ok(Array.isArray(snap.tickets));
+  assert.ok(snap.pings.length === 1 && snap.pings[0].id === 1, 'ping in snapshot');
+  assert.ok(Array.isArray(snap.marks));
+  assert.ok('inspector' in snap && 'warn' in snap);
+  // dead/queued never appear as actors
+  const s2 = game.createState();
+  join(s2, 1, 'Boss', 'streamer');
+  join(s2, 2, 'Only');
+  const c2 = P(s2, 1), r = P(s2, 2);
+  c2.x = 500; c2.y = 360; r.x = 512; r.y = 360; r.spawnT = 0;
+  key(s2, 1, 'right', true);
+  advance(s2, 0.3);
+  key(s2, 1, 'right', false);
+  assert.equal(r.status, 'dead');
+  const snap2 = game.snapshot(s2);
+  assert.ok(!snap2.actors.some((a) => a.id === 2), 'dead rat not an actor');
+  assert.ok(snap2.players.some((p) => p.id === 2 && p.s === 'dead'), 'dead rat still in roster');
+  // inspector appears with position + yaw once spawned
+  const s3 = game.createState();
+  join(s3, 1, 'Boss', 'streamer');
+  s3.inspQueue = [0];
+  advance(s3, 4.6);
+  assert.ok(s3.inspector);
+  const snap3 = game.snapshot(s3);
+  assert.ok(snap3.inspector && typeof snap3.inspector.x === 'number' && 'yaw' in snap3.inspector);
+});
+
 test('sandbox: the real isolated host loads squeak-kitchen and accepts its manifest', async (t) => {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'games', 'squeak-kitchen');
   const h = new IsolatedGameHost({ gameDir: dir });
