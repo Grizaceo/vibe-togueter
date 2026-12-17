@@ -15,4 +15,4 @@ Tarjetas para la hackathon, en la idea del lobby multijuego. Estado según `main
 Notas:
 - Los viewers sólo proponen; el streamer decide qué juego corre en la VM y qué se vibe-codea.
 - Tetris99-rs queda como **pendiente de decisión (marca)**.
-- kakIO: reglas pendientes; no se describen aquí.
+- kakIO: juego de cartas propio contra rivales con IA. Reglas detalladas pendientes; no se describen aquí.

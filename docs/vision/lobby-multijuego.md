@@ -14,7 +14,7 @@ Un viewer escribe `!join` en el chat de **Twitch o de Kick** (o usa el enlace p�
 - **Teeworlds-rs**: sala de espera o juego corto.
 - **Ajedrez simultáneo**: partidas simultáneas con el streamer.
 - **Ripe & Ready** (antes `shooty-fruti`): renombrado; juego de disparos de fruta.
-- **kakIO**: juego propio del catálogo. **Reglas pendientes**: no están definidas en este documento.
+- **kakIO**: juego de cartas propio contra rivales con IA. **Reglas detalladas pendientes**: no están definidas en este documento.
 - **Tetris99-rs**: **pendiente de decisión (marca)**. Riesgo de marca (Tetris Holding). No se incluye hasta decidir nombre o licencia.
 
 ## Principios
