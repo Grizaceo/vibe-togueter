@@ -24,7 +24,11 @@ export function createChatCommands({
   ideaRounds,
   requireNoPendingArtifact,
   claimPairing = null,
+  commandPrefix = "!",
 }) {
+  // Command prefix is configurable, but never "/": Twitch and Kick clients
+  // intercept slash commands before the bot sees them.
+  const PREFIX = /^[!?.$%#-]{1,2}$/.test(commandPrefix) ? commandPrefix : "!";
   const chatGate = new ChatGate();
 
   function handleChat(message) {
@@ -88,7 +92,7 @@ export function createChatCommands({
       crowdBursts?.enabled &&
       !chatEffects.blocked &&
       !host.error &&
-      !text.startsWith("!")
+      !text.startsWith(PREFIX)
     ) {
       const hit = host.crowd?.({ platform: source, identity: principal.id }, text);
       if (hit) {
@@ -98,8 +102,8 @@ export function createChatCommands({
         feed("system", `${b?.distinct ?? "?"} distinct viewers unlocked ${hit}!`);
       }
     }
-    if (!text.startsWith("!")) return;
-    const [cmd, ...args] = text.slice(1).split(/\s+/);
+    if (!text.startsWith(PREFIX)) return;
+    const [cmd, ...args] = text.slice(PREFIX.length).split(/\s+/);
     // meta commands handled by infra
     if (
       cmd === "join" ||
@@ -119,17 +123,17 @@ export function createChatCommands({
           "system",
           result.ok
             ? `${result.name} (${principal.platform}) paired a seat.`
-            : `!join code from ${user}: ${result.reason}.`,
+            : `${PREFIX}join code from ${user}: ${result.reason}.`,
         );
         return;
       }
       const publicURL = getPublicURL();
       if (!publicURL) {
         say(
-          "No live game link right now (the public tunnel is down). The streamer has been notified; try !join again in a minute.",
+          `No live game link right now (the public tunnel is down). The streamer has been notified; try ${PREFIX}join again in a minute.`,
         );
         if (replies[source])
-          feed("system", `!join from ${user}: no live public link to share.`);
+          feed("system", `${PREFIX}join from ${user}: no live public link to share.`);
         return;
       }
       const teeGame = remoteGames.entries.find(
@@ -201,6 +205,10 @@ export function createChatCommands({
       const action = args[0] || "status";
       if (action === "on" || action === "off") {
         if (!actor.owner) return;
+        if (teeSession.managedByConsole) {
+          feed("system", "La VM3 la crea, pausa o borra el streamer desde Vibe Togueter.");
+          return;
+        }
         if (action === "off") {
           teeSession.stop("disabled");
           feed("system", "Tee chat bridge disabled.");
