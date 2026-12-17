@@ -193,6 +193,7 @@ if (seating.seats.ephemeral)
 const replies = {};
 const handleChat = createChatCommands({
   ROOT,
+  commandPrefix: CONFIG.chat?.commandPrefix,
   IDEAS_FILE,
   TWITCH_CHANNEL,
   getPublicURL: () => publicLink.url,
