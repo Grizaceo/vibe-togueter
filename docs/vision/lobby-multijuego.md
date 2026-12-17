@@ -1,58 +1,65 @@
 # Lobby multijuego: spec de visión (sin código)
 
-Estado: **propuesta para revisión**. Los puntos marcados «pendiente» no están decididos.
+Estado: **propuesta para revisión**. Lo marcado «pendiente» no está decidido.
 
 ## Idea
 
-Un viewer escribe `!join` en el chat de Twitch (o usa el enlace público de `!join`) y entra a un **lobby** con código. Desde ahí elige un juego del catálogo. El juego corre en la nube, nunca en el PC del streamer, y el viewer recibe sólo el stream de frames y envía input por el funnel.
+Un viewer escribe `!join` en el chat de **Twitch o de Kick** (o usa el enlace público de `!join`) y entra a un **lobby** con código. Desde ahí participa en un juego que el streamer eligió. El juego corre en la nube (CreateOS), nunca en el PC del streamer; el viewer recibe el stream de frames y envía input por el funnel.
 
-Juegos iniciales del catálogo:
+- **Prefijo de comandos**: configurable (`chat.commandPrefix`, por defecto `!`). Nunca `/`: el cliente de Twitch y de Kick intercepta los comandos con barra antes de que llegue al bot.
+- **Los viewers sólo proponen.** El streamer decide qué juego corre en la VM y qué se vibe-codea. Los comandos de chat no dejan que un viewer elija el juego en vivo ni dispare una construcción.
+
+## Catálogo inicial
 
 - **Teeworlds-rs**: sala de espera o juego corto.
-- **Chess simul**: partidas simultáneas con el streamer.
+- **Ajedrez simultáneo**: partidas simultáneas con el streamer.
 - **Ripe & Ready** (antes `shooty-fruti`): renombrado; juego de disparos de fruta.
-- **kakIO**: juego pre-hecho del catálogo.
-- **Tetris99-rs**: **pendiente**. Riesgo de marca (Tetris Holding). No se incluye hasta decidir nombre o licencia.
+- **kakIO**: juego propio del catálogo. **Reglas pendientes**: no están definidas en este documento.
+- **Tetris99-rs**: **pendiente de decisión (marca)**. Riesgo de marca (Tetris Holding). No se incluye hasta decidir nombre o licencia.
 
-## Principios heredados
+## Principios
 
-- Tres zonas: bóveda (controlador, claves, journals), funnel (puerta pública, sin valor) y VMs de juego/construcción/revisión.
+- Tres zonas: bóveda (controlador, claves, journals), funnel (puerta pública, sin valor) y VMs de juego, construcción y revisión.
 - Código no confiable sólo corre en VMs. Nada de juego se ejecuta en el controlador ni en el PC del viewer.
-- Cada sesión tiene una VM de juego (VM3) que se resetea al cambiar el juego o el código.
+- **La VM de juego (VM3) nunca se crea sola.** La crea, pausa y borra el streamer desde Vibe Togueter. Al arrancar el servidor no se abre ninguna VM.
+- Cada sesión tiene una VM3 que se resetea al cambiar el juego o el código.
 - El streamer aprueba el hash exacto antes de publicar un juego nuevo o reparado.
 
 ## Modo nube y modo local
 
 - **Modo nube (por defecto)**: VMs en proveedor, con tope de gasto y duración.
-- **Modo local (libvirt/VoxL)**: sólo bajo responsabilidad del dueño. **Pendiente** de decidir si se expone a viewers.
+- **Modo local (libvirt/VoxL)**: sólo bajo responsabilidad del dueño. **Pendiente** de decidir si se ofrece a viewers.
 - Un juego generado nunca cae de vuelta al PC del streamer. Si la VM falla, la sesión se detiene.
 
 ## Modo vibe (opcional)
 
-Un viewer puede pedir construir un juego nuevo:
+El streamer decide si se vibe-codea un juego nuevo. Un viewer puede proponer una idea, pero no lo construye por sí mismo.
 
-1. **VM1 construcción**: genera el juego. No tiene red salvo la clave broker.
-2. **VM2 revisión**: prueba adversarialmente con un arnés sin red y se resetea antes de cada reprueba.
-3. **VM3 juego**: corre el juego aprobado. Sustituir requiere aprobación del hash.
+1. **VM1 construcción**: genera el juego. Sin red salvo la clave del broker.
+2. **VM2 revisión**: prueba adversarialmente con un arnés sin red y vuelve a una imagen limpia antes de cada reprueba.
+3. **VM3 juego**: corre el juego aprobado. Sustituirlo requiere aprobación del hash por el streamer.
 
 Quien cambia el código no firma el resultado. Builder y revisor no se hablan por red; todo pasa por el controlador como datos.
 
 ## Pendiente
 
+- Reglas de kakIO.
+- Decisión sobre Tetris99-rs (nombre o licencia).
 - Política de pagos y fondo comunitario por juego (ver `docs/ROADMAP.md`).
 - Si el modo local se ofrece a viewers o queda sólo para el streamer.
-- Nombre definitivo de Tetris99-rs.
+- Pausa que pause la VM real en el proveedor (hoy el botón pausa la partida, no la VM), y prueba con CreateOS real.
 - Cuántas sesiones simultáneas soporta el funnel.
 
-## Ramas que implementan partes (sin fusionar)
+## Estado de ramas y PR
 
-| Parte | Rama | PR (borrador) |
-|---|---|---|
-| VM3 runtime | `agent/devin/vm3-runtime` | #25 |
-| Modo C VoxL y funnel | `agent/devin/mode-c-voxl` | #26 |
-| Extensiones de juego | `agent/devin/va-game-extensions` | #27 |
-| Juego squeak-kitchen | `agent/devin/squeak-kitchen` | #28 |
-| Puente prenda-arena (pawnshop) | `agent/devin/prenda-arena-integration` | #29 |
-| Tee collective en CreateOS | `agent/devin/kick-tee-vm3` | #24 |
+| Parte | Rama | PR | Estado |
+|---|---|---|---|
+| VM3 runtime y funnel (incluye Kick → VM3 Tee en CreateOS) | `agent/devin/kick-tee-vm3` | #24 | **Fusionado en `main`** (466113a) |
+| Modo C VoxL y funnel | `agent/devin/mode-c-voxl` | #26 | **Fusionado en `main`** (45bf1bd) |
+| VM3 runtime (solo) | `agent/devin/vm3-runtime` | #25 | Cerrado; código contenido en #24; rama conservada |
+| Extensiones de juego | `agent/devin/va-game-extensions` | #27 | Cerrado; árbol idéntico a #25; rama conservada |
+| Juego squeak-kitchen | `agent/devin/squeak-kitchen` | #28 | Borrador; sin conflictos con `main` ni con las demás ramas |
+| Puente prenda-arena (pawnshop) | `agent/devin/prenda-arena-integration` | #29 | Borrador; con `main` al día; pendiente de decidir fusión |
+| Documentación de esta propuesta | `agent/devin/lobby-multijuego-docs` | #30 | Borrador |
 
-Orden de fusión propuesto: #25 (base VM3), luego #26 y #27 rebasados, después #28 y #29. Nada se fusiona sin revisión.
+Orden sugerido para lo que falta: #29 (ya al día con `main`), luego #28. #24 y #26 ya están en `main`. Nada se fusiona sin revisión.

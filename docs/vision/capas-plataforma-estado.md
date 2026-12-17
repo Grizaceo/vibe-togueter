@@ -1,15 +1,18 @@
 # Capas de la plataforma: estado por capa
 
-Tarjetas para la hackathon, actualizadas a la idea del lobby multijuego. Estado según los repos a 2026-12-15. Las tarjetas originales de ADW están en `labs/vibe-arena` de `adw-canvas` (cinco pisos); esta tabla es su versión actualizada en Markdown.
+Tarjetas para la hackathon, en la idea del lobby multijuego. Estado según `main` a 2026-12-17 (`45bf1bd`). Las tarjetas ADW de origen están en `labs/vibe-arena` de `adw-canvas` (cinco capas); esta tabla es su versión en Markdown.
 
 | Capa | Qué hace | Estado real | Fuente |
 |---|---|---|---|
-| Entrada desde Twitch | `!join` abre el lobby con código y enlace público | Documentado; `!join` público en `docs/OPERATING.md`; ajustes de prenda en rama | `main` + `agent/devin/prenda-arena-integration` |
-| Lobby y catálogo | Elegir juego; catálogo con créditos por rol | Catálogo en `templates/README.md` (marble-race, chat-trivia, chat-vs-streamer, chess-simul, community-grove, claw-crowd) | `main` |
-| Juego en vivo (VM3) | Una VM por sesión; reset al cambiar código | Spec y runtime en rama, sin fusionar | `agent/devin/vm3-runtime` (#25) |
-| Ciclo de co-creación (VM1/VM2) | Builder y revisión adversarial, sólo por controlador | Diseño documentado; sin fusionar | `docs/ROADMAP.md` |
-| Arena Guard y aprobación | Streamer aprueba hash exacto antes de publicar | Documentado en ROADMAP; implementación pendiente | `docs/ROADMAP.md` |
-| Creadores y economía | Fondo comunitario y ledger; claves en bóveda | Documentado; sin pagos reales | `docs/ROADMAP.md` |
-| Pinturillo | Juego de dibujo con aprobación del streamer | Idea; sin rama propia | `labs/vibe-arena` |
+| Entrada desde Twitch y Kick | `!join` abre el lobby con código; prefijo de comandos configurable (por defecto `!`, nunca `/`) | Implementado en `main`; prefijo configurable en `main` (#24) | `main` (#24) |
+| Lobby y catálogo | El streamer elige el juego; catálogo con créditos por rol | Catálogo en `templates/README.md` (marble-race, chat-trivia, chat-vs-streamer, chess-simul, community-grove, claw-crowd); kakIO con reglas pendientes | `main` |
+| Juego en vivo (VM3) | Una VM3 por sesión, en CreateOS; el streamer la crea, pausa y borra desde Vibe Togueter; nunca se crea sola | **Fusionado en `main`** (#24, 466113a; modo C en #26, 45bf1bd). Pendiente: pausa que pause la VM real y prueba con CreateOS real | `main` |
+| Modo vibe opcional (VM1/VM2) | El streamer decide si se vibe-codea. VM1 construye sin red salvo broker; VM2 revisa adversarialmente sin red y se resetea antes de cada reprueba | Diseño documentado en `docs/ROADMAP.md`; sin fusionar como capa propia | `docs/ROADMAP.md` |
+| Arena Guard y aprobación | El streamer aprueba el hash exacto antes de publicar | Documentado en `docs/ROADMAP.md`; implementación pendiente | `docs/ROADMAP.md` |
+| Creadores y economía | Crédito por rol en cada partida; fondo comunitario y ledger; claves en bóveda | Documentado; sin pagos reales | `docs/ROADMAP.md` |
+| Pinturillo | Juego de dibujo; puede ser el juego de VM3 si el streamer lo elige | Idea; sin rama propia | `labs/vibe-arena` |
 
-Nota: `games/orc-hold-arena` existe sólo en el checkout local, sin commitear; no está en ninguna rama subida.
+Notas:
+- Los viewers sólo proponen; el streamer decide qué juego corre en la VM y qué se vibe-codea.
+- Tetris99-rs queda como **pendiente de decisión (marca)**.
+- kakIO: reglas pendientes; no se describen aquí.
