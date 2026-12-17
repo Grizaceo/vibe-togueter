@@ -66,6 +66,13 @@
   "fallback": {
     "order": []
   },
+  "prendaArena": {
+    "enabled": false,
+    "gameId": "pawnshop",
+    "bridgeURL": "",
+    "takeoverJoin": false,
+    "_comment": "prenda-arena pawnshop: bridgeURL = arena-bridge HTTP (e.g. http://127.0.0.1:8430 local dev or https://... deployed). gameId must match a remoteGames entry with adapter pawnshop for !pawn join / pawn-play.html. takeoverJoin makes !join return the pawnshop entry page."
+  },
   "vm3": {
     "enabled": false,
     "room": "main",

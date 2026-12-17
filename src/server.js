@@ -37,6 +37,7 @@ import path from "node:path";
 import { CreatorAssets } from "./creator-assets.js";
 import { RemoteGames } from "./remote-games.js";
 import { TeeChatBridge } from "./tee-chat-bridge.js";
+import { PrendaChatBridge } from "./prenda-chat-bridge.js";
 import { createTeeSession } from "./server/tee-session.js";
 import { createosBackend } from "./vm3/createos.js";
 import { createVm3Host, teeImageSpec } from "./vm3/host.js";
@@ -131,6 +132,7 @@ const remoteGames = new RemoteGames(
   path.join(ROOT, "runtime", "remote-games.json"),
 );
 const teeBridge = new TeeChatBridge();
+const prendaBridge = new PrendaChatBridge();
 const teeSession = createTeeSession({ teeBridge, feed });
 
 // ---------- VM3 tee runtime (opt-in; docs/platform/VM3_REHEARSAL.md) ----------
@@ -220,6 +222,8 @@ const handleChat = createChatCommands({
   ideaRounds,
   requireNoPendingArtifact,
   claimPairing: (code, principal) => seating.claim(code, principal),
+  prendaBridge,
+  prendaArena: CONFIG.prendaArena || null,
 });
 
 const localChat = createLocalChat(handleChat);

@@ -1,0 +1,4 @@
+html,body{height:100%;margin:0;background:#171310;color:#fff;font:18px system-ui}
+body{display:flex;flex-direction:column}header{padding:14px 24px}p{margin:5px 0}
+small{color:#c9b8a0}a{color:#e8c98a}button{padding:8px 14px;margin-top:10px;font:inherit;cursor:pointer}
+input{font:inherit;padding:6px 10px;margin-top:10px}

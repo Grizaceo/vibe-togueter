@@ -24,12 +24,42 @@ export function createChatCommands({
   ideaRounds,
   requireNoPendingArtifact,
   claimPairing = null,
+  prendaBridge = null,
+  prendaArena = null,
   commandPrefix = "!",
 }) {
   // Command prefix is configurable, but never "/": Twitch and Kick clients
   // intercept slash commands before the bot sees them.
   const PREFIX = /^[!?.$%#-]{1,2}$/.test(commandPrefix) ? commandPrefix : "!";
   const chatGate = new ChatGate();
+
+  // Game-side customer lines and deal outcomes go back to stream chat.
+  // deal-update is intentionally not relayed (too noisy for chat).
+  if (prendaBridge) {
+    prendaBridge.onLine = (msg) => {
+      try {
+        if (msg.kind === "arena-line" && msg.user) {
+          const who = String(msg.user.name || "viewer").slice(0, 24);
+          const line = `🏪 ${who}: ${String(msg.text || "").slice(0, 200)}`;
+          feed("chat", line);
+          replies[msg.user.source]?.(line);
+        } else if (msg.kind === "customer-spawn" && msg.customer?.chatUser) {
+          const who = String(msg.customer.chatUser.name || "viewer").slice(0, 24);
+          feed("system", `Pawnshop: ${who} is now a customer.`);
+        } else if (msg.kind === "deal-open") {
+          feed("system", "Pawnshop: a negotiation started at the counter.");
+        } else if (msg.kind === "deal-closed") {
+          const price = msg.deal?.price;
+          feed(
+            "system",
+            msg.result === "sold"
+              ? `Pawnshop: deal closed${Number.isFinite(price) ? ` at $${price}` : ""}.`
+              : `Pawnshop: deal ended (${msg.result || "closed"}).`,
+          );
+        }
+      } catch {}
+    };
+  }
 
   function handleChat(message) {
     let { user, text, source, messageId, participantId } = message;
@@ -86,6 +116,19 @@ export function createChatCommands({
         );
       }
     }
+    // Pawnshop (prenda-arena): while the chat bridge is live, viewer chat
+    // drives customer slots. Game commands are consumed here; free text is
+    // forwarded as customer speech and still feeds the normal chat log.
+    if (prendaBridge?.status().enabled && prendaBridge.accepts(text)) {
+      prendaBridge
+        .command(text, {
+          source,
+          user,
+          id: principal.platformId || participantId || undefined,
+        })
+        .catch(() => {});
+      if (prendaBridge.commandName(text)) return; // consumed pawnshop command
+    }
     // Declared bursts: any manifest may unlock its own crowd moment the same
     // way. Lines starting with "!" are commands, never burst tokens.
     if (
@@ -141,6 +184,11 @@ export function createChatCommands({
       );
       if (teeGame) {
         say(`Join with your own tee: ${teeEntryURL(publicURL, teeGame.id)}`);
+        return;
+      }
+      // Optional: pawnshop mode hands !join to the pawnshop entry page.
+      if (prendaArena?.takeoverJoin === true) {
+        say(`Play the pawnshop: ${publicURL}/pawn-play.html`);
         return;
       }
       say(`Join the game: ${publicURL}/`);
@@ -247,6 +295,55 @@ export function createChatCommands({
         });
         if (routed === "effect") feed("system", `${user}: Tee ${action}`);
       }
+      return;
+    }
+    if (cmd === "pawn") {
+      const action = args[0] || "status";
+      if (action === "on" || action === "off") {
+        if (!actor.owner) {
+          feed("system", `${user}: only the streamer controls the pawnshop bridge.`);
+          return;
+        }
+        if (action === "off") {
+          prendaBridge?.stop("owner disabled");
+          feed("system", "Pawnshop chat bridge disabled.");
+          return;
+        }
+        const bridgeURL = prendaArena?.bridgeURL;
+        if (!bridgeURL || !prendaBridge) {
+          feed("system", "No pawnshop bridge configured (prendaArena.bridgeURL).");
+          return;
+        }
+        prendaBridge
+          .start(bridgeURL)
+          .then(() => {
+            feed(
+              "system",
+              "Pawnshop open! Viewers: !pawn join to play in browser, !sell to sell from chat, then !offer/!accept/!decline.",
+            );
+            replies[source]?.(
+              "Pawnshop open! !pawn join to play · !sell to become a customer · !offer/!accept/!decline to negotiate",
+            );
+          })
+          .catch((error) => feed("system", "Pawnshop bridge: " + error.message));
+        return;
+      }
+      if (action === "join" || action === "play") {
+        const publicURL = getPublicURL();
+        if (!publicURL) {
+          feed("system", "No live game link right now.");
+          return;
+        }
+        const link = `${publicURL}/pawn-play.html`;
+        feed("system", `Play the pawnshop: ${link}`);
+        replies[source]?.(`Play the pawnshop: ${link}`);
+        return;
+      }
+      const st = prendaBridge?.status() || { enabled: false };
+      feed(
+        "system",
+        `Pawnshop: ${st.enabled ? st.reason || "on" : "off"} · commands ${st.commands || 0} · lines ${st.lines || 0}`,
+      );
       return;
     }
     if (["idea", "vote", "build"].includes(cmd)) {
