@@ -15,6 +15,7 @@ import { TeeAdapter, TEE_CONTRACT } from "../protocol/adapters/tee.js";
 import { TeeChatBridge } from "../tee-chat-bridge.js";
 import { SeatAuthority } from "../seats.js";
 import { Pairings } from "../server/pairing.js";
+import { issueStreamGrant } from "../voxl/grant.js";
 
 const MAX_SOURCE = 256 * 1024;
 
@@ -63,6 +64,7 @@ export class Vm3Host {
     this.session = null;
     this.onFrame = null;
     this.onEvent = null;
+    this.delivery = "a"; // "a" display lists | "c" voxl pixel stream
     this._closing = false;
   }
   getView() {
@@ -115,6 +117,7 @@ export async function createVm3Host({
   statusPollMs = 5000,
   loadDeadlineMs = 8000,
   healthTimeoutMs = 4000,
+  modeC = null, // {enabled, grantTtlMs?, viewRoom?} — docs/platform/MODE_C_VOXL.md
   now = Date.now,
   onEvent = () => {},
   onKickEvent = null,
@@ -136,6 +139,35 @@ export async function createVm3Host({
   });
   await channel.connect();
 
+  // ---- mode C -------------------------------------------------------------
+  // Display delivery is vault-authoritative: the funnel room learns the mode
+  // from "delivery" room messages and viewers switch canvas <-> voxl leg.
+  // Input legs exist only for the elected driver seat and only while no
+  // va-game/1 session is running (SDK games keep input on the protocol path).
+  const funnelHttp = String(funnelUrl).replace(/^ws/, "http").replace(/\/+$/, "");
+  const modeCDriver = { vid: null };
+  const streamAccessFor = (rec) => {
+    if (!modeC?.enabled || host.delivery !== "c") return "watch";
+    if (host.session?.state === "running") return "watch";
+    const seated =
+      modeCDriver.vid != null && viewers.viewers.get(modeCDriver.vid)?.kind === "player";
+    if (!seated) modeCDriver.vid = rec.kind === "player" ? rec.vid : null;
+    return modeCDriver.vid === rec.vid ? "input" : "watch";
+  };
+  const streamGrantFor = ({ sub, name, access }) => {
+    const { token, claims } = issueStreamGrant(seats.privateKey, {
+      room,
+      sub,
+      access,
+      ttlMs: modeC?.grantTtlMs,
+      now,
+    });
+    return {
+      url: `${funnelHttp}/voxl/${encodeURIComponent(room)}/?token=${token}`,
+      access: claims.access,
+      exp: claims.exp,
+    };
+  };
   // Verified Kick events the funnel forwards for this room. The handler is
   // platform-scoped: it dedupes by message id across every room's channel.
   const offKickEvent = onKickEvent
@@ -151,6 +183,8 @@ export async function createVm3Host({
 
   const viewers = new FunnelViewers({
     channel, seats, pairings, host, feed, handleChat, requireBoundKey, now,
+    streamAccess: modeC?.enabled ? streamAccessFor : null,
+    streamGrant: modeC?.enabled ? streamGrantFor : null,
   });
   viewers.attach();
 
@@ -175,6 +209,10 @@ export async function createVm3Host({
         channel.send({ t: "game-token", token, exp: now() + ttlMs }),
       revokeGameToken: async ({ token }) =>
         channel.send({ t: "game-token-revoke", token }),
+      registerStreamToken: async ({ token, ttlMs }) =>
+        channel.send({ t: "stream-token", token, exp: now() + ttlMs }),
+      revokeStreamToken: async ({ token }) =>
+        channel.send({ t: "stream-token-revoke", token }),
       setWaiting: async (state) =>
         channel.send({ t: "room", msg: { t: "waiting", state } }),
       waitAttach: ({ timeoutMs }) =>
@@ -292,6 +330,48 @@ export async function createVm3Host({
     return run;
   };
 
+  // Switch the room's display delivery. Serialized with lifecycle ops so a
+  // stall-triggered switch cannot race a loadGame/reset. The funnel fans the
+  // mode out to viewers; stream-cmd tells the in-VM bridge to start/stop
+  // Xvfb+renderer+voxl. Seats, chat and the va-game/1 session are untouched.
+  async function setDelivery(mode, reason = "manual") {
+    return enqueue(async () => {
+      const next = mode === "c" ? "c" : "a";
+      if (host.delivery === next) return host.delivery;
+      host.delivery = next;
+      channel.send({ t: "room", msg: { t: "delivery", mode: next } });
+      channel.send({
+        t: "stream-cmd",
+        cmd: { op: next === "c" ? "start" : "stop", reason: String(reason).slice(0, 120) },
+      });
+      onEvent("vm3-delivery", { room, mode: next, reason: String(reason).slice(0, 120) });
+      return next;
+    });
+  }
+
+  // Funnel reports mode-A frames stalled while the game link stays alive.
+  // With mode C enabled this is the automatic A->C trigger; the room flips
+  // without dropping a single viewer socket.
+  const offStall = channel.on("delivery-stall", (m) => {
+    if (m?.room !== room || !modeC?.enabled || host.delivery !== "a") return;
+    if (modeC.autoOnStall === false) return;
+    setDelivery("c", "frame stall").catch((e) =>
+      onEvent("vm3-delivery-failed", { error: String(e) }),
+    );
+  });
+  // Bridge-reported stream failures: pixels are gone, so the room falls back
+  // to a clean reset rather than serving a dead picture.
+  const offVoxl = channel.on("voxl-event", (m) => {
+    if (m?.room !== room) return;
+    const msg = m.msg || {};
+    if (msg.t === "stream-state" && msg.state === "failed") {
+      fallback("mode-c stream failed: " + String(msg.detail || "").slice(0, 100)).catch((e) =>
+        onEvent("vm3-fallback-failed", { error: String(e) }),
+      );
+    }
+    onEvent("vm3-voxl", msg);
+  });
+
   async function loadGame(imageKey = "default") {
     return enqueue(async () => {
       const spec = images[imageKey];
@@ -327,6 +407,8 @@ export async function createVm3Host({
         host.stop("session-close");
         await manager.close();
       } finally {
+        offStall?.();
+        offVoxl?.();
         offKickEvent?.();
         viewers.detach();
         channel.close();
@@ -345,6 +427,8 @@ export async function createVm3Host({
     fallback,
     open,
     close,
+    setDelivery,
+    modeC: modeC ?? null,
     claimPairing: (code, principal) => viewers.claim(code, principal),
     // The collective-tee surface (same shape as createTeeSession) so chat
     // commands can drive the in-VM tee once it is the loaded image.

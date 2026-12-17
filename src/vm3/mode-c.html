@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mode C renderer</title>
+<style>html,body{margin:0;background:#000}canvas{display:block;width:100vw;height:100vh}</style>
+</head>
+<body>
+<canvas id="cv" width="1280" height="720"></canvas>
+<script type="module">
+// In-VM mode-C renderer: pulls the latest va-game/1 display list from the
+// bridge feed and rasterizes it with the SAME renderer browsers use in
+// mode A (public/render.js). voxl captures this X display.
+import { drawFrame } from "/render.js";
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+let view = null;
+let world = null;
+
+async function poll() {
+  try {
+    const res = await fetch("/view", { cache: "no-store" });
+    if (res.status === 200) {
+      const next = await res.json();
+      if (next && next.view) {
+        view = next.view;
+        world = next.view.world || world;
+      }
+    }
+  } catch {}
+  setTimeout(poll, 1000 / 30);
+}
+poll();
+
+function paint() {
+  requestAnimationFrame(paint);
+  if (!view) return;
+  drawFrame(ctx, { ...view, world: world || view.world }, cv, world);
+}
+requestAnimationFrame(paint);
+</script>
+</body>
+</html>

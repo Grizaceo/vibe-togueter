@@ -15,9 +15,12 @@ ws.binaryType = "arraybuffer";
 
 const $ = (id) => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
+const voxlFrame = $("voxl");
 const decoder = createFrameDecoder();
 const interp = createInterpolator();
 let view = null, world = null;
+let delivery = "a";
+let streamGranted = false;
 
 const send = (msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const feed = (text) => {
@@ -43,11 +46,30 @@ const seat = createSeatClient({
 
 function paint() {
   requestAnimationFrame(paint);
-  if (!view) return;
+  if (!view || delivery === "c") return;
   const sampled = interp.sample(performance.now()) || view;
   drawFrame(ctx, { ...sampled, world: world || sampled.world }, cv, world);
 }
 requestAnimationFrame(paint);
+
+// Mode C: the room flipped to pixel streaming. The canvas hides and a
+// voxl leg iframe takes over; the vault mints a short-lived signed grant
+// on request and the funnel verifies it at the leg edge.
+function setDelivery(mode) {
+  delivery = mode === "c" ? "c" : "a";
+  const streaming = delivery === "c";
+  cv.classList.toggle("hidden", streaming);
+  voxlFrame.classList.toggle("hidden", !streaming);
+  if (!streaming) {
+    voxlFrame.removeAttribute("src");
+    streamGranted = false;
+    return;
+  }
+  if (!streamGranted) {
+    streamGranted = true;
+    send({ t: "stream-request" });
+  }
+}
 
 function applyState(state) {
   if (state.t === "resync") { send({ t: "resync" }); return; }
@@ -69,8 +91,16 @@ ws.onmessage = async (event) => {
     return;
   }
   if (msg.t === "state") { applyState(msg); return; }
+  if (msg.t === "delivery") { setDelivery(msg.mode); return; }
+  if (msg.t === "stream-grant" && msg.ok && msg.url && delivery === "c") {
+    voxlFrame.src = msg.url;
+    return;
+  }
   if (await seat.handle(msg)) return;
   switch (msg.t) {
+    case "welcome":
+      if (msg.delivery) setDelivery(msg.delivery);
+      break;
     case "waiting":
       $("waiting").classList.toggle("hidden", !msg.state);
       if (msg.state) $("waiting").textContent = msg.state.reason || "Game resetting — back in a moment…";
