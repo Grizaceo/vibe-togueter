@@ -14,7 +14,12 @@ Un viewer escribe `!join` en el chat de **Twitch o de Kick** (o usa el enlace p�
 - **Teeworlds-rs**: sala de espera o juego corto.
 - **Ajedrez simultáneo**: partidas simultáneas con el streamer.
 - **Ripe & Ready** (antes `shooty-fruti`): renombrado; juego de disparos de fruta.
-- **kakIO**: juego de cartas propio contra rivales con IA. **Reglas detalladas pendientes**: no están definidas en este documento.
+- **kakIO**: juego de cartas propio contra rivales con IA, tipo «Shithead»: gana quien primero se queda sin cartas. Resumen según el repo `Grizaceo/care-de-caca` (sólo lectura):
+  - **Fases**: primero la mano, luego las cartas boca arriba y al final las boca abajo (se dan vuelta sin verlas).
+  - **Turno**: hay que jugar una carta igual o mayor a la de arriba del montón. Si no se puede, el jugador recoge todo el montón.
+  - **Cartas especiales**: el 2 va sobre cualquier carta. El 10 quema el montón y el jugador repite turno. Después del 7, la siguiente carta debe ser 7 o menor. La J invierte el sentido. Con el Joker, el siguiente jugador recoge el montón y pierde el turno. Cuatro cartas iguales seguidas también queman el montón.
+  - **Opcionales** (`RuleSet`, por defecto): el 8 salta turno (desactivado) y «alta tensión» (desactivada; ~3 s para cortar con una carta del mismo valor). Quemar con 10 y J invierte están activos.
+  - **Dónde están**: `engine.py`, `constants.py`, `core/rule_sets.py` y el modal «Cómo jugar» del frontend.
 - **Tetris99-rs**: **pendiente de decisión (marca)**. Riesgo de marca (Tetris Holding). No se incluye hasta decidir nombre o licencia.
 
 ## Principios
@@ -43,7 +48,9 @@ Quien cambia el código no firma el resultado. Builder y revisor no se hablan po
 
 ## Pendiente
 
-- Reglas de kakIO.
+- kakIO, dos discrepancias del repo `care-de-caca`:
+  - **Farol**: `docs/CUSTOM_RULE_PRESETS.md` documenta `challenge_liar`, pero ese código no existe en el motor ni en el modal (que dice que no hay desafío). Decidir si se implementa o se quita de la documentación.
+  - **Límite de mazos**: con `multi_deck_count=4` salen 212 cartas y el motor acepta 200 como máximo.
 - Decisión sobre Tetris99-rs (nombre o licencia).
 - Política de pagos y fondo comunitario por juego (ver `docs/ROADMAP.md`).
 - Si el modo local se ofrece a viewers o queda sólo para el streamer.
