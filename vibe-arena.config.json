@@ -52,6 +52,9 @@
     }
   },
   "remoteGames": [],
+  "chat": {
+    "commandPrefix": "!"
+  },
   "features": {
     "chatPause": true,
     "configuredFallback": true,
@@ -69,5 +72,19 @@
     "bridgeURL": "",
     "takeoverJoin": false,
     "_comment": "prenda-arena pawnshop: bridgeURL = arena-bridge HTTP (e.g. http://127.0.0.1:8430 local dev or https://... deployed). gameId must match a remoteGames entry with adapter pawnshop for !pawn join / pawn-play.html. takeoverJoin makes !join return the pawnshop entry page."
+  },
+  "vm3": {
+    "enabled": false,
+    "room": "main",
+    "funnel": "runtime/vm3/funnel.json",
+    "createos": {
+      "shape": "s-1vcpu-2gb",
+      "rootfs": "devbox:1",
+      "autoPause": "30m"
+    },
+    "tee": {
+      "bundle": "runtime/vm3/tee-bundle.tar",
+      "mode": "dm"
+    }
   }
 }
