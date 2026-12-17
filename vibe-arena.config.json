@@ -52,6 +52,9 @@
     }
   },
   "remoteGames": [],
+  "chat": {
+    "commandPrefix": "!"
+  },
   "features": {
     "chatPause": true,
     "configuredFallback": true,

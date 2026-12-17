@@ -171,3 +171,7 @@ The privacy notice is served at `/privacy.html` and linked from all three pages.
 Before public operation, the operator must complete:
 - the hosting and recording placeholder;
 - a retention and deletion procedure for ideas, ballots, creator records and quarantine records.
+
+## Prefijo de comandos
+
+Los viewers escriben `!join` (lobby) y el resto de comandos con `!`. El prefijo es `chat.commandPrefix` en `vibe-arena.config.json` (por defecto `!`). Solo se aceptan uno o dos caracteres de `!?.$%#-`: nunca `/`, porque el cliente de Twitch y de Kick intercepta los comandos con barra antes de que llegue al bot. Los mensajes de ayuda de `!join` usan el mismo prefijo.
