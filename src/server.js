@@ -12,6 +12,7 @@ import { createChatCommands } from "./server/chat-commands.js";
 import { createAdminRoutes } from "./server/routes/admin.js";
 import { createPublicRoutes } from "./server/routes/public.js";
 import { loadServerConfig } from "./server/config.js";
+import { applySecurityHeaders } from "./server/security-headers.js";
 import { startServer } from "./server/bootstrap.js";
 import {
   PublicLink,
@@ -32,6 +33,7 @@ import { CreatorAssets } from "./creator-assets.js";
 import { RemoteGames } from "./remote-games.js";
 import { TeeChatBridge } from "./tee-chat-bridge.js";
 import { PrendaChatBridge } from "./prenda-chat-bridge.js";
+import { createTeeSession } from "./server/tee-session.js";
 import { createLocalChat } from "./chat/local.js";
 import { createSeating } from "./server/seating.js";
 
@@ -124,6 +126,7 @@ const remoteGames = new RemoteGames(
 );
 const teeBridge = new TeeChatBridge();
 const prendaBridge = new PrendaChatBridge();
+const teeSession = createTeeSession({ teeBridge, feed });
 startRoundTicks();
 
 // ---------- seats (docs/platform/IDENTITY_SEATS.md) ----------
@@ -148,7 +151,7 @@ const handleChat = createChatCommands({
   replies,
   chatEffects,
   crowdBursts,
-  teeBridge,
+  teeSession,
   feed,
   host,
   requestFallback,
@@ -242,6 +245,7 @@ const publicRoutes = createPublicRoutes({
   creatorAssets,
   remoteGames,
   teeBridge,
+  teeSession,
   clientCredits,
   PUBLIC,
 });
@@ -258,7 +262,7 @@ const adminRoutes = createAdminRoutes({
   fallbackPolicy,
   chatEffects,
   crowdBursts,
-  teeBridge,
+  teeSession,
   feed,
   activateFallback,
   getFallback,
@@ -281,6 +285,7 @@ const adminRoutes = createAdminRoutes({
 });
 
 const server = http.createServer(async (req, res) => {
+  applySecurityHeaders(res, remoteGames);
   const url = new URL(req.url, "http://x");
   if (url.pathname === LINK_PROBE_PATH && req.method === "GET")
     return publicLink.handleProbe(req, res);
@@ -325,6 +330,7 @@ startServer({
   resourceWatcher,
   getResourceDebounce,
   teeBridge,
+  teeSession,
   twitch,
   host,
   localChat,
