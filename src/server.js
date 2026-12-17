@@ -151,14 +151,29 @@ const teeControl = {
       vm3: { phase: s.phase, incarnation: s.incarnation, image: s.image },
     };
   },
-  start: (...args) => (vm3 ? vm3.open() : teeSession.start(...args)),
+  // Only the streamer's console reaches these (admin route). Creating the VM
+  // reopens the host if the streamer destroyed it earlier.
+  start: async (...args) => {
+    if (!vm3Enabled) return teeSession.start(...args);
+    if (pendingVm3Close) await pendingVm3Close;
+    if (!vm3) vm3 = await bootVm3();
+    return vm3.open();
+  },
   stop: (reason) => {
     if (!vm3) return teeSession.stop(reason);
-    const status = teeControl.status();
-    feed("system", "Tee runs in VM3 until the session closes");
-    return status;
+    const host = vm3;
+    pendingVm3Close = host
+      .close()
+      .catch(() => {})
+      .finally(() => {
+        if (vm3 === host) vm3 = null;
+        feed("system", "VM3 destruida; el streamer la puede crear de nuevo.");
+      });
+    return teeControl.status();
   },
+  managedByConsole: true,
 };
+let pendingVm3Close = null;
 const teeSurface = vm3Enabled ? teeControl : teeSession;
 startRoundTicks();
 
@@ -285,9 +300,8 @@ const webhookRoutes = createWebhookRoutes({
 // ---------- VM3 host (only when enabled) ----------
 // The funnel json is written by scripts/vm3/funnel-createos.mjs; the tee
 // bundle by scripts/vm3/build-tee-bundle.mjs. Both are verified before the
-// first VM can be created. open() runs in the background so the HTTP listen
-// is never blocked by provider provisioning.
-if (vm3Enabled) {
+// first VM can be created.
+async function bootVm3() {
   const vm3Cfg = CONFIG.vm3 || {};
   const vm3Room = vm3Cfg.room || "main";
   const funnelFile = path.resolve(ROOT, vm3Cfg.funnel || "runtime/vm3/funnel.json");
@@ -352,7 +366,7 @@ if (vm3Enabled) {
     agentCwd: "/opt/tee",
     agentEnv: { VA_TEE_BIN: "/opt/tee/teeworlds-rs-server" },
   });
-  vm3 = await createVm3Host({
+  const host = await createVm3Host({
     backend,
     funnelUrl: funnel.wsUrl,
     room: vm3Room,
@@ -370,18 +384,12 @@ if (vm3Enabled) {
     chatName: TWITCH_CHANNEL || vm3Room,
     onEvent: (kind) => console.log("[vibe-arena] vm3 " + kind),
   });
-  vm3
-    .open()
-    .then((status) =>
-      feed("system", `VM3 tee ready (phase ${status?.phase || "?"}).`),
-    )
-    .catch((error) =>
-      feed(
-        "system",
-        "VM3 tee failed: " + String(error?.message || error).slice(0, 120),
-      ),
-    );
+  return host;
 }
+// Building the host validates the funnel and bundle and attaches the funnel
+// channel; it does not create a game VM. The VM is created only when the
+// streamer asks for it (teeControl.start), from Vibe Togueter.
+if (vm3Enabled) vm3 = await bootVm3();
 
 const publicRoutes = createPublicRoutes({
   CONFIG,
@@ -483,7 +491,7 @@ startServer({
   getResourceDebounce,
   teeBridge,
   teeSession: teeSurface,
-  vm3,
+  getVm3: () => vm3,
   twitch,
   host,
   localChat,

@@ -10,7 +10,7 @@ export function startServer({
   getResourceDebounce,
   teeBridge,
   teeSession,
-  vm3 = null,
+  getVm3 = () => null,
   twitch,
   host,
   localChat,
@@ -47,6 +47,7 @@ export function startServer({
     clearTimeout(getResourceDebounce());
     teeSession.stop("shutdown");
     teeBridge.stop();
+    const vm3 = getVm3();
     if (vm3) {
       // The VM3 destroy is provider-confirmed; bound the wait so shutdown
       // cannot hang, and log only the outcome — never ids or urls.

@@ -201,6 +201,10 @@ export function createChatCommands({
       const action = args[0] || "status";
       if (action === "on" || action === "off") {
         if (!actor.owner) return;
+        if (teeSession.managedByConsole) {
+          feed("system", "La VM3 la crea, pausa o borra el streamer desde Vibe Togueter.");
+          return;
+        }
         if (action === "off") {
           teeSession.stop("disabled");
           feed("system", "Tee chat bridge disabled.");
