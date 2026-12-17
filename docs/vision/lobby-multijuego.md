@@ -11,7 +11,7 @@ Juegos iniciales del catálogo:
 - **Teeworlds-rs**: sala de espera o juego corto.
 - **Chess simul**: partidas simultáneas con el streamer.
 - **Ripe & Ready** (antes `shooty-fruti`): renombrado; juego de disparos de fruta.
-- **Care de Caca**: versión pre-hecha del catálogo.
+- **kakIO**: juego pre-hecho del catálogo.
 - **Tetris99-rs**: **pendiente**. Riesgo de marca (Tetris Holding). No se incluye hasta decidir nombre o licencia.
 
 ## Principios heredados
