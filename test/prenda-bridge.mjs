@@ -115,7 +115,7 @@ function chatHarness({ prendaArena = null, publicURL = "https://arena.example.co
     getPublicURL: () => publicURL,
     replies: { twitch: (t) => replies.push(t) },
     chatEffects: { command: () => ({ handled: false }), blocked: false },
-    host: { gameDir: "other", safeCall: () => false },
+    host: { gameDir: "other", safeCall: () => false, chat: () => false },
     feed: (kind, text) => feed.push({ kind, text }),
     remoteGames: { entries: [] },
     teeBridge: {},
